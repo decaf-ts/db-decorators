@@ -712,12 +712,89 @@ export function operation<V = object>(
  *   ReturnedFn-->>Dev: Returns metadata response
  *
  */
+type StoredHandler = (
+  targets: BlockOperationDescriptor[],
+  kind: BlockOperationKind,
+  value: string
+) => boolean;
+
+function dedupeBlockTargets(
+  targets: BlockOperationDescriptor[]
+): BlockOperationDescriptor[] {
+  const seen = new Set<string>();
+  return targets.filter((target) => {
+    const signature = `${target?.kind}:${target?.value}`;
+    if (seen.has(signature)) return false;
+    seen.add(signature);
+    return true;
+  });
+}
+
 export function storeHandlerMetadata<P extends any[]>(
   key: string,
   handler: (...params: P) => boolean
 ) {
   return (...params: Partial<P>) => {
-    return metadata(key, { args: params, handler });
+    return function storeHandler(
+      target: any,
+      propertyKey?: any,
+      descriptor?: any
+    ) {
+      const owner =
+        typeof target === "function"
+          ? target
+          : target?.constructor ?? target;
+      const current = Metadata.get(owner, key) as
+        | { args?: any[]; handler?: StoredHandler }
+        | undefined;
+
+      const own = params as any[];
+      const ownTargets = Array.isArray(own[0])
+        ? (own[0] as BlockOperationDescriptor[])
+        : undefined;
+      const currentTargets = Array.isArray(current?.args?.[0])
+        ? (current!.args![0] as BlockOperationDescriptor[])
+        : undefined;
+
+      const mergedTargets =
+        ownTargets && currentTargets
+          ? dedupeBlockTargets([...currentTargets, ...ownTargets])
+          : ownTargets ?? currentTargets;
+
+      const previousTargets = currentTargets ?? [];
+      const previousHandler = current?.handler
+        ? (_targets: BlockOperationDescriptor[], kind: BlockOperationKind, value: string) =>
+            Boolean(
+              current.handler!(previousTargets, kind, value)
+            )
+        : undefined;
+
+      const ownHandler = (
+        targets: BlockOperationDescriptor[],
+        kind: BlockOperationKind,
+        value: string
+      ) =>
+        Boolean(
+          (
+            handler as unknown as (
+              targets: BlockOperationDescriptor[],
+              kind: BlockOperationKind,
+              value: string
+            ) => boolean
+          )((ownTargets ?? []), kind, value)
+        );
+
+      const composedHandler: StoredHandler = previousHandler
+        ? (targets, kind, value) =>
+            previousHandler(targets, kind, value) ||
+            ownHandler(targets, kind, value)
+        : ownHandler;
+
+      return metadata(key, {
+        args: mergedTargets ? [mergedTargets] : own,
+        handler: composedHandler,
+      })(owner, propertyKey, descriptor);
+    };
   };
 }
 
