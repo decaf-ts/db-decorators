@@ -3,7 +3,6 @@ import { Model, ModelArg, model } from "@decaf-ts/decorator-validation";
 import { Metadata, prop } from "@decaf-ts/decoration";
 import { DBKeys } from "../../src/model/constants";
 import {
-  sensitive,
   sensitivePropertyHandler,
   getSensitiveProperties,
 } from "../../src/operations/decorators";
@@ -13,6 +12,7 @@ import { RepositoryFlags } from "../../src/repository/types";
 import { DefaultRepositoryFlags } from "../../src/repository/constants";
 import { NotFoundError } from "../../src/repository/errors";
 import { id } from "../../src/identity/decorators";
+import { sensitive } from "../../src/model/decorators";
 
 function contextWith(flags: Partial<RepositoryFlags>): Context<RepositoryFlags> {
   return Context.factory({
