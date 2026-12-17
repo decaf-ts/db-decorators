@@ -28,7 +28,10 @@ import {
   metadata,
   Metadata,
   Constructor,
+  Decoration,
 } from "@decaf-ts/decoration";
+import { DBKeys } from "../model/constants";
+import type { ContextOfRepository } from "../repository/types";
 
 /**
  * @description Represents sorting parameters for grouping decorators
@@ -582,6 +585,94 @@ export function after<V = object>(
   groupsort?: GroupSort
 ) {
   return operation(OperationKeys.AFTER, op, handler, data, groupsort);
+}
+
+/**
+ * @description Removes a sensitive property from a model after it is loaded or updated
+ * @summary Deletes the property from the model instance unless the operation context explicitly opts into including sensitive properties. This prevents sensitive data, such as passwords, from being exposed by read or update results, behaving like excluding the property from a select query.
+ * @template M - The model type extending Model
+ * @template R - The repository type extending IRepository
+ * @template V - The metadata type
+ * @param {ContextOfRepository<R>} context - The operation context
+ * @param {V} data - Metadata associated with the decorator
+ * @param {keyof M} key - The sensitive property key
+ * @param {M} model - The model from which the sensitive property should be removed
+ * @return {void}
+ * @function sensitivePropertyHandler
+ * @category Property Decorators
+ */
+export function sensitivePropertyHandler<
+  M extends Model,
+  R extends IRepository<M, any>,
+  V extends object,
+>(
+  this: R,
+  context: ContextOfRepository<R>,
+  data: V,
+  key: keyof M,
+  model: M
+): void {
+  if (
+    typeof context?.get === "function" &&
+    context.get("includeSensitiveProperties" as any)
+  )
+    return;
+  delete (model as any)[key];
+}
+
+/**
+ * @description Retrieves the sensitive property names for a model
+ * @summary Reads the sensitive decorator metadata from the model and returns the property keys marked with {@link sensitive}.
+ * @template M - The model type extending Model
+ * @param {M | Constructor<M>} model - The model instance or constructor to inspect
+ * @return {(keyof M)[]} The sensitive property keys
+ * @function getSensitiveProperties
+ * @category Module
+ */
+export function getSensitiveProperties<M extends Model>(
+  model: M | Constructor<M>
+): (keyof M)[] {
+  const constr = (
+    typeof model === "function" ? model : model.constructor
+  ) as Constructor<M>;
+  const meta = Metadata.get(constr, DBKeys.SENSITIVE);
+  return meta ? (Object.keys(meta) as (keyof M)[]) : [];
+}
+
+/**
+ * @description Marks a model property as sensitive from read and update results
+ * @summary Registers metadata identifying the property as sensitive and a post-operation handler that removes the property from models returned by read and update operations. The property is still persisted normally on create and update; it is simply omitted whenever a model is loaded or returned, similar to excluding a column from a select query. Adapters can also inspect the sensitive metadata to skip selecting the property from the database entirely.
+ * @return {PropertyDecorator} A decorator that can be applied to class properties
+ * @function sensitive
+ * @category Property Decorators
+ * @mermaid
+ * sequenceDiagram
+ *   participant Developer
+ *   participant sensitive as @sensitive
+ *   participant Metadata
+ *   participant Repository
+ *   participant Model
+ *
+ *   Developer->>sensitive: Apply @sensitive() to property
+ *   sensitive->>Metadata: Store sensitive metadata for property
+ *   sensitive->>Repository: Register after read/update handler
+ *   Repository->>Model: Execute read or update
+ *   Repository->>sensitive: Invoke sensitivePropertyHandler
+ *   sensitive->>Model: Remove sensitive property
+ *   Repository-->>Developer: Return sanitized model
+ */
+export function sensitive() {
+  return Decoration.for(DBKeys.SENSITIVE)
+    .define(function sensitive(target: any, propertyKey?: any) {
+      return apply(
+        after(
+          [OperationKeys.READ, OperationKeys.UPDATE],
+          sensitivePropertyHandler
+        ),
+        propMetadata(Metadata.key(DBKeys.SENSITIVE, propertyKey), {})
+      )(target, propertyKey);
+    })
+    .apply();
 }
 
 /**

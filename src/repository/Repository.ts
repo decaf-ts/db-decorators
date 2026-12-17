@@ -516,7 +516,12 @@ export abstract class Repository<
 
     let oldModel: M | undefined;
     if (context.get("applyUpdateValidation")) {
-      oldModel = await this.read(pk as string);
+      // Sensitive properties must still be available during the internal read so
+      // merging an update does not drop their persisted values.
+      oldModel = await this.read(
+        pk as string,
+        Context.childFrom(context, { includeSensitiveProperties: true } as any)
+      );
       if (context.get("mergeForUpdate"))
         model = Model.merge(oldModel, model, this.class);
     }
@@ -572,7 +577,12 @@ export abstract class Repository<
 
     let oldModels: M[] | undefined;
     if (context.get("applyUpdateValidation")) {
-      oldModels = await this.readAll(ids as string[], context);
+      // Internal read for validation/merge keeps sensitive properties so updates
+      // do not overwrite them with undefined.
+      const oldModelsContext = Context.childFrom(context, {
+        includeSensitiveProperties: true,
+      } as any);
+      oldModels = await this.readAll(ids as string[], oldModelsContext);
       if (context.get("mergeForUpdate"))
         models = models.map((m, i) =>
           Model.merge((oldModels as any)[i], m, this.class)
