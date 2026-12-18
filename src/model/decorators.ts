@@ -1,9 +1,15 @@
 import { DBKeys, DefaultSeparator } from "./constants";
-import { Hashing, Model, type } from "@decaf-ts/decorator-validation";
+import { Hashing, Model, type, ValidationKeys } from "@decaf-ts/decorator-validation";
 import { onCreate, onCreateUpdate, onUpdate } from "../operations/decorators";
 import { IRepository } from "../interfaces/IRepository";
 import { InternalError, ValidationError } from "../repository/errors";
-import { after, CrudOperations, GroupSort, OperationKeys, sensitivePropertyHandler } from "../operations";
+import {
+  after,
+  CrudOperations,
+  GroupSort,
+  OperationKeys,
+  sensitivePropertyHandler,
+} from "../operations";
 import {
   Decoration,
   propMetadata,
@@ -421,7 +427,12 @@ export function sensitive() {
     .define(function sensitive(target: any, propertyKey?: any) {
       return apply(
         after(
-          [OperationKeys.READ, OperationKeys.UPDATE],
+          [
+            OperationKeys.READ,
+            OperationKeys.UPDATE,
+            OperationKeys.DELETE,
+            OperationKeys.CREATE,
+          ],
           sensitivePropertyHandler
         ),
         propMetadata(Metadata.key(DBKeys.SENSITIVE, propertyKey), {})

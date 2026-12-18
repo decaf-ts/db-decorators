@@ -1,5 +1,10 @@
 import { it } from "@decaf-ts/for-testing";
-import { Model, ModelArg, model } from "@decaf-ts/decorator-validation";
+import {
+  Hashing,
+  Model,
+  ModelArg,
+  model,
+} from "@decaf-ts/decorator-validation";
 import { Metadata, prop } from "@decaf-ts/decoration";
 import { DBKeys } from "../../src/model/constants";
 import {
@@ -12,9 +17,12 @@ import { RepositoryFlags } from "../../src/repository/types";
 import { DefaultRepositoryFlags } from "../../src/repository/constants";
 import { NotFoundError } from "../../src/repository/errors";
 import { id } from "../../src/identity/decorators";
-import { sensitive } from "../../src/model/decorators";
+import { hash, sensitive } from "../../src/model/decorators";
+import { describe, expect } from "@jest/globals";
 
-function contextWith(flags: Partial<RepositoryFlags>): Context<RepositoryFlags> {
+function contextWith(
+  flags: Partial<RepositoryFlags>
+): Context<RepositoryFlags> {
   return Context.factory({
     ...DefaultRepositoryFlags,
     ...flags,
@@ -31,6 +39,10 @@ class SensitiveUser extends Model {
 
   @sensitive()
   password?: string;
+
+  @sensitive()
+  @hash()
+  location?: string;
 
   constructor(data?: ModelArg<SensitiveUser>) {
     super(data);
@@ -52,7 +64,10 @@ class SensitiveUserRepository extends Repository<
     return new SensitiveUser(this.store.get(model.id));
   }
 
-  async read(key: string | number | bigint): Promise<SensitiveUser> {
+  async read(
+    key: string | number | bigint,
+    ...args: any[]
+  ): Promise<SensitiveUser> {
     const found = this.store.get(key as string);
     if (!found) throw new NotFoundError(`${key} not found`);
     return new SensitiveUser(found);
@@ -75,21 +90,40 @@ describe("@sensitive decorator", () => {
     expect(Metadata.get(SensitiveUser, DBKeys.SENSITIVE)).toEqual(
       expect.objectContaining({ password: expect.anything() })
     );
-    expect(getSensitiveProperties(SensitiveUser)).toEqual(["password"]);
-    expect(getSensitiveProperties(new SensitiveUser())).toEqual(["password"]);
+    expect(getSensitiveProperties(SensitiveUser)).toEqual([
+      "password",
+      "location",
+    ]);
+    expect(getSensitiveProperties(new SensitiveUser())).toEqual([
+      "password",
+      "location",
+    ]);
   });
 
   it("removes the sensitive property in the post-operation handler", () => {
-    const model = new SensitiveUser({ id: "1", password: "secret" });
+    const model = new SensitiveUser({
+      id: "1",
+      password: "secret",
+      location: "Athens",
+    });
     sensitivePropertyHandler.call(
       {} as any,
       { get: () => false } as any,
       {},
-      "password",
+      "password" as keyof Model<false>,
+      model
+    );
+
+    sensitivePropertyHandler.call(
+      {} as any,
+      { get: () => false } as any,
+      {},
+      "location" as keyof Model<false>,
       model
     );
     expect(model.password).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(model, "password")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(model, "location")).toBe(false);
   });
 
   it("does not expose the sensitive property on read", async () => {
@@ -101,24 +135,35 @@ describe("@sensitive decorator", () => {
     const read = await repo.read("1");
     expect(read.name).toBe("alice");
     expect(read.password).toBeUndefined();
+    expect(read.location).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(read, "password")).toBe(false);
   });
 
   it("hides the property on read only when explicitly requested", async () => {
     const repo = new SensitiveUserRepository();
-    await repo.create(
-      new SensitiveUser({ id: "1", name: "alice", password: "secret" })
-    );
+    const sensitiveUser = new SensitiveUser({
+      id: "1",
+      name: "alice",
+      password: "secret",
+      location: "Athens",
+    });
+    await repo.create(sensitiveUser);
 
     const context = contextWith({ includeSensitiveProperties: true });
     const read = await repo.read("1", context);
     expect(read.password).toBe("secret");
+    expect(read.location).toBe(Hashing.hash(sensitiveUser.location));
   });
 
   it("does not expose the sensitive property on update and preserves it when omitted", async () => {
     const repo = new SensitiveUserRepository();
     await repo.create(
-      new SensitiveUser({ id: "1", name: "alice", password: "secret" })
+      new SensitiveUser({
+        id: "1",
+        name: "alice",
+        password: "secret",
+        location: "Athens",
+      })
     );
 
     const updated = await repo.update(
@@ -126,7 +171,13 @@ describe("@sensitive decorator", () => {
     );
     expect(updated.name).toBe("bob");
     expect(updated.password).toBeUndefined();
-    expect(Object.prototype.hasOwnProperty.call(updated, "password")).toBe(false);
+    expect(updated.location).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(updated, "password")).toBe(
+      false
+    );
+    expect(Object.prototype.hasOwnProperty.call(updated, "location")).toBe(
+      false
+    );
 
     const stored = await repo.read(
       "1",
@@ -138,18 +189,24 @@ describe("@sensitive decorator", () => {
   it("allows the sensitive property to be changed on update without exposing it", async () => {
     const repo = new SensitiveUserRepository();
     await repo.create(
-      new SensitiveUser({ id: "1", name: "alice", password: "secret" })
+      new SensitiveUser({ id: "1", name: "alice", password: "secret", location: "athens" })
     );
-
     const updated = await repo.update(
-      new SensitiveUser({ id: "1", name: "alice", password: "new-secret" })
+      new SensitiveUser({
+        id: "1",
+        name: "alice",
+        password: "new-secret",
+        location: "Lisbon",
+      })
     );
     expect(updated.password).toBeUndefined();
+    expect(updated.location).toBeUndefined();
 
     const stored = await repo.read(
       "1",
       contextWith({ includeSensitiveProperties: true })
     );
     expect(stored.password).toBe("new-secret");
+    expect(stored.location).toBe(Hashing.hash("Lisbon"));
   });
 });
