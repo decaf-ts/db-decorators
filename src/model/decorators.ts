@@ -15,6 +15,7 @@ import {
   propMetadata,
   apply,
   Metadata,
+  Constructor,
 } from "@decaf-ts/decoration";
 import { ContextOfRepository } from "../repository/index";
 
@@ -431,13 +432,10 @@ export function sensitive(transformer?: ((value: any) => any) | null) {
       ? (value: any) => Hashing.hash(value)
       : transformer;
 
+  // const hashingFn = (value: any) => Hashing.hash(value);
 
-      const hashingFn = (value: any) => Hashing.hash(value);
-
-
-      if (valueTransformer === hashingFn) console.log('hashing')
-        else console.log('not hasgin');
-      
+  // if (valueTransformer === hashingFn) console.log("hashing");
+  // else console.log("not hashing");
 
   const transformerDecorator =
     valueTransformer === null ? null : onCreateUpdate(transformSensitiveValue);
@@ -458,13 +456,13 @@ export function sensitive(transformer?: ((value: any) => any) | null) {
     if (typeof value === "undefined") return;
     if (oldModel && value === (oldModel as any)[key]) return;
     if (valueTransformer) (model as any)[key] = valueTransformer(value);
-    // if (hashByDefault) return apply(propMetadata(DBKeys.HASH, {}));
+    if (hashByDefault)
+      Metadata.set(model.constructor as Constructor, DBKeys.HASH, {});
   }
 
   function innerSensitive(target: any, propertyKey?: any) {
     return apply(
       ...(transformerDecorator ? [transformerDecorator] : []),
-      ...(hashByDefault ? [propMetadata(DBKeys.HASH, {})] : []),
       after(
         [
           OperationKeys.READ,
