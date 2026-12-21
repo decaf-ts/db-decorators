@@ -404,7 +404,7 @@ export function transient() {
 /**
  * @description Marks a model property as sensitive from read and update results
  * @summary Registers metadata identifying the property as sensitive, transforms it during create and update operations using the supplied function (hashing by default), and removes it from returned models.
- * @param {((value: any) => any) | null} [transformer=(value) => Hashing.hash(value)] - Function used to transform the property value; pass null to disable transformation
+ * @param {((value: any) => any) | null} [transformer=Hashing.hash(value)] - Function used to transform the property value; pass null to disable transformation
  * @return {PropertyDecorator} A decorator that can be applied to class properties
  * @function sensitive
  * @category Property Decorators
@@ -424,21 +424,12 @@ export function transient() {
  *   sensitive->>Model: Remove sensitive property
  *   Repository-->>Developer: Return sanitized model
  */
-export function sensitive(transformer?: ((value: any) => any) | null) {
-  const hashByDefault = transformer === undefined;
-
-  const valueTransformer =
-    transformer === undefined
-      ? (value: any) => Hashing.hash(value)
-      : transformer;
-
-  // const hashingFn = (value: any) => Hashing.hash(value);
-
-  // if (valueTransformer === hashingFn) console.log("hashing");
-  // else console.log("not hashing");
+export function sensitive(
+  transformer: ((value: any) => any) | null = Hashing.hash.bind(Hashing)
+) {
 
   const transformerDecorator =
-    valueTransformer === null ? null : onCreateUpdate(transformSensitiveValue);
+    transformer === null ? null : onCreateUpdate(transformSensitiveValue);
 
   function transformSensitiveValue<
     M extends Model,
@@ -455,8 +446,9 @@ export function sensitive(transformer?: ((value: any) => any) | null) {
     const value = (model as any)[key];
     if (typeof value === "undefined") return;
     if (oldModel && value === (oldModel as any)[key]) return;
-    if (valueTransformer) (model as any)[key] = valueTransformer(value);
-    if (hashByDefault)
+    if (transformer) (model as any)[key] = transformer(value);
+    // If it defaults to hashing, we add the metadata as in hash decorator
+    if (transformer === undefined)
       Metadata.set(model.constructor as Constructor, DBKeys.HASH, {});
   }
 

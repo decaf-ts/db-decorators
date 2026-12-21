@@ -29,6 +29,9 @@ function contextWith(
   } as any);
 }
 
+const tranformMessage = "customtransform ";
+const customtransform = (t: any) => tranformMessage + t;
+
 @model()
 class SensitiveUser extends Model {
   @id()
@@ -40,11 +43,14 @@ class SensitiveUser extends Model {
   @sensitive()
   password?: string;
 
-  @sensitive((value)=>Hashing.hash(value))
+  @sensitive((value) => Hashing.hash(value))
   location?: string;
 
   @sensitive(null)
   token?: string;
+
+  @sensitive(customtransform)
+  customTranform!: string;
 
   constructor(data?: ModelArg<SensitiveUser>) {
     super(data);
@@ -97,11 +103,13 @@ describe("@sensitive decorator", () => {
       "password",
       "location",
       "token",
+      "customTranform",
     ]);
     expect(getSensitiveProperties(new SensitiveUser())).toEqual([
       "password",
       "location",
       "token",
+      "customTranform",
     ]);
   });
 
@@ -240,5 +248,18 @@ describe("@sensitive decorator", () => {
     );
     expect(stored.password).toBe(Hashing.hash("new-secret"));
     expect(stored.location).toBe(Hashing.hash("Lisbon"));
+  });
+
+    it("Uses custom transform function", async () => {
+    const repo = new SensitiveUserRepository();
+    const sensitiveUser = new SensitiveUser({
+      id: "1",
+      customTranform: "initial value",
+    });
+    await repo.create(sensitiveUser);
+
+    const context = contextWith({ includeSensitiveProperties: true });
+    const read = await repo.read("1", context);
+    expect(read.customTranform).toBe(tranformMessage + sensitiveUser.customTranform);
   });
 });
