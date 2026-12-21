@@ -402,7 +402,8 @@ export function transient() {
 
 /**
  * @description Marks a model property as sensitive from read and update results
- * @summary Registers metadata identifying the property as sensitive and a post-operation handler that removes the property from models returned by read and update operations. The property is still persisted normally on create and update; it is simply omitted whenever a model is loaded or returned, similar to excluding a column from a select query. Adapters can also inspect the sensitive metadata to skip selecting the property from the database entirely.
+ * @summary Registers metadata identifying the property as sensitive, transforms it during create and update operations using the supplied function (hashing by default), and removes it from returned models.
+ * @param {((value: any) => any) | null} [transformer=(value) => Hashing.hash(value)] - Function used to transform the property value; pass null to disable transformation
  * @return {PropertyDecorator} A decorator that can be applied to class properties
  * @function sensitive
  * @category Property Decorators
@@ -422,35 +423,48 @@ export function transient() {
  *   sensitive->>Model: Remove sensitive property
  *   Repository-->>Developer: Return sanitized model
  */
-export function sensitive(transformer?: PropertyDecorator) {
-  if (!transformer)
-    transformer = function hashOnCreateUpdate<
-      M extends Model,
-      R extends IRepository<M, any>,
-      V extends object,
-    >(
-      this: R,
-      context: ContextOfRepository<R>,
-      data: V,
-      key: keyof M,
-      model: M,
-      oldModel?: M
-    ): void {
-      if (typeof model[key] === "undefined") return;
-      const hash = Hashing.hash((model as any)[key]);
-      if (oldModel && (model as any)[key] === hash) return;
-      model[key] = hash;
-    }
+export function sensitive(transformer?: ((value: any) => any) | null) {
+  const hashByDefault = transformer === undefined;
 
-  // if (!transformer)
-  //   transformer = (target: any, propertyKey?: any) =>
-  //     apply(onCreateUpdate(hashOnCreateUpdate), propMetadata(DBKeys.HASH, {}))(
-  //       target,
-  //       propertyKey
-  //     );
+  const valueTransformer =
+    transformer === undefined
+      ? (value: any) => Hashing.hash(value)
+      : transformer;
+
+
+      const hashingFn = (value: any) => Hashing.hash(value);
+
+
+      if (valueTransformer === hashingFn) console.log('hashing')
+        else console.log('not hasgin');
+      
+
+  const transformerDecorator =
+    valueTransformer === null ? null : onCreateUpdate(transformSensitiveValue);
+
+  function transformSensitiveValue<
+    M extends Model,
+    R extends IRepository<M, any>,
+    V extends object,
+  >(
+    this: R,
+    context: ContextOfRepository<R>,
+    data: V,
+    key: keyof M,
+    model: M,
+    oldModel?: M
+  ): void {
+    const value = (model as any)[key];
+    if (typeof value === "undefined") return;
+    if (oldModel && value === (oldModel as any)[key]) return;
+    if (valueTransformer) (model as any)[key] = valueTransformer(value);
+    // if (hashByDefault) return apply(propMetadata(DBKeys.HASH, {}));
+  }
+
   function innerSensitive(target: any, propertyKey?: any) {
     return apply(
-      ...(transformer ? [transformer] : []),
+      ...(transformerDecorator ? [transformerDecorator] : []),
+      ...(hashByDefault ? [propMetadata(DBKeys.HASH, {})] : []),
       after(
         [
           OperationKeys.READ,

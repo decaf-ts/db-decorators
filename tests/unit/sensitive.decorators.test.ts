@@ -40,8 +40,11 @@ class SensitiveUser extends Model {
   @sensitive()
   password?: string;
 
-  @sensitive()
+  @sensitive((value)=>Hashing.hash(value))
   location?: string;
+
+  @sensitive(null)
+  token?: string;
 
   constructor(data?: ModelArg<SensitiveUser>) {
     super(data);
@@ -93,10 +96,12 @@ describe("@sensitive decorator", () => {
     expect(getSensitiveProperties(SensitiveUser)).toEqual([
       "password",
       "location",
+      "token",
     ]);
     expect(getSensitiveProperties(new SensitiveUser())).toEqual([
       "password",
       "location",
+      "token",
     ]);
   });
 
@@ -105,6 +110,7 @@ describe("@sensitive decorator", () => {
       id: "1",
       password: "secret",
       location: "Athens",
+      token: "plain-token",
     });
     sensitivePropertyHandler.call(
       {} as any,
@@ -121,21 +127,38 @@ describe("@sensitive decorator", () => {
       "location" as keyof Model<false>,
       model
     );
+
+    sensitivePropertyHandler.call(
+      {} as any,
+      { get: () => false } as any,
+      {},
+      "token" as keyof Model<false>,
+      model
+    );
     expect(model.password).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(model, "password")).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(model, "location")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(model, "token")).toBe(false);
   });
 
   it("does not expose the sensitive property on read", async () => {
     const repo = new SensitiveUserRepository();
     await repo.create(
-      new SensitiveUser({ id: "1", name: "alice", password: "secret" })
+      new SensitiveUser({
+        id: "1",
+        name: "alice",
+        password: "secret",
+        token: "plain-token",
+      })
     );
+
+    const meta = Metadata.get(SensitiveUser);
 
     const read = await repo.read("1");
     expect(read.name).toBe("alice");
     expect(read.password).toBeUndefined();
     expect(read.location).toBeUndefined();
+    expect(read.token).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(read, "password")).toBe(false);
   });
 
@@ -146,13 +169,15 @@ describe("@sensitive decorator", () => {
       name: "alice",
       password: "secret",
       location: "Athens",
+      token: "plain-token",
     });
     await repo.create(sensitiveUser);
 
     const context = contextWith({ includeSensitiveProperties: true });
     const read = await repo.read("1", context);
-    expect(read.password).toBe("secret");
+    expect(read.password).toBe(Hashing.hash("secret"));
     expect(read.location).toBe(Hashing.hash(sensitiveUser?.location));
+    expect(read.token).toBe("plain-token");
   });
 
   it("does not expose the sensitive property on update and preserves it when omitted", async () => {
@@ -163,6 +188,7 @@ describe("@sensitive decorator", () => {
         name: "alice",
         password: "secret",
         location: "Athens",
+        token: "plain-token",
       })
     );
 
@@ -183,13 +209,19 @@ describe("@sensitive decorator", () => {
       "1",
       contextWith({ includeSensitiveProperties: true })
     );
-    expect(stored.password).toBe("secret");
+    expect(stored.password).toBe(Hashing.hash("secret"));
+    expect(stored.token).toBe("plain-token");
   });
 
   it("allows the sensitive property to be changed on update without exposing it", async () => {
     const repo = new SensitiveUserRepository();
     await repo.create(
-      new SensitiveUser({ id: "1", name: "alice", password: "secret", location: "athens" })
+      new SensitiveUser({
+        id: "1",
+        name: "alice",
+        password: "secret",
+        location: "athens",
+      })
     );
     const updated = await repo.update(
       new SensitiveUser({
@@ -206,7 +238,7 @@ describe("@sensitive decorator", () => {
       "1",
       contextWith({ includeSensitiveProperties: true })
     );
-    expect(stored.password).toBe("new-secret");
+    expect(stored.password).toBe(Hashing.hash("new-secret"));
     expect(stored.location).toBe(Hashing.hash("Lisbon"));
   });
 });
