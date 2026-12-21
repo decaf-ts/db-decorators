@@ -17,7 +17,7 @@ import { RepositoryFlags } from "../../src/repository/types";
 import { DefaultRepositoryFlags } from "../../src/repository/constants";
 import { NotFoundError } from "../../src/repository/errors";
 import { id } from "../../src/identity/decorators";
-import { hash, sensitive } from "../../src/model/decorators";
+import { sensitive } from "../../src/model/decorators";
 import { describe, expect } from "@jest/globals";
 
 function contextWith(
@@ -41,7 +41,6 @@ class SensitiveUser extends Model {
   password?: string;
 
   @sensitive()
-  @hash()
   location?: string;
 
   constructor(data?: ModelArg<SensitiveUser>) {
@@ -68,6 +67,7 @@ class SensitiveUserRepository extends Repository<
     key: string | number | bigint,
     ...args: any[]
   ): Promise<SensitiveUser> {
+    void args;
     const found = this.store.get(key as string);
     if (!found) throw new NotFoundError(`${key} not found`);
     return new SensitiveUser(found);
@@ -152,7 +152,7 @@ describe("@sensitive decorator", () => {
     const context = contextWith({ includeSensitiveProperties: true });
     const read = await repo.read("1", context);
     expect(read.password).toBe("secret");
-    expect(read.location).toBe(Hashing.hash(sensitiveUser.location));
+    expect(read.location).toBe(Hashing.hash(sensitiveUser?.location));
   });
 
   it("does not expose the sensitive property on update and preserves it when omitted", async () => {

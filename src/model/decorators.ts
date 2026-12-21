@@ -1,5 +1,5 @@
 import { DBKeys, DefaultSeparator } from "./constants";
-import { Hashing, Model, type, ValidationKeys } from "@decaf-ts/decorator-validation";
+import { Hashing, Model, type } from "@decaf-ts/decorator-validation";
 import { onCreate, onCreateUpdate, onUpdate } from "../operations/decorators";
 import { IRepository } from "../interfaces/IRepository";
 import { InternalError, ValidationError } from "../repository/errors";
@@ -422,21 +422,46 @@ export function transient() {
  *   sensitive->>Model: Remove sensitive property
  *   Repository-->>Developer: Return sanitized model
  */
-export function sensitive() {
-  return Decoration.for(DBKeys.SENSITIVE)
-    .define(function sensitive(target: any, propertyKey?: any) {
-      return apply(
-        after(
-          [
-            OperationKeys.READ,
-            OperationKeys.UPDATE,
-            OperationKeys.DELETE,
-            OperationKeys.CREATE,
-          ],
-          sensitivePropertyHandler
-        ),
-        propMetadata(Metadata.key(DBKeys.SENSITIVE, propertyKey), {})
-      )(target, propertyKey);
-    })
-    .apply();
+export function sensitive(transformer?: PropertyDecorator) {
+  if (!transformer)
+    transformer = function hashOnCreateUpdate<
+      M extends Model,
+      R extends IRepository<M, any>,
+      V extends object,
+    >(
+      this: R,
+      context: ContextOfRepository<R>,
+      data: V,
+      key: keyof M,
+      model: M,
+      oldModel?: M
+    ): void {
+      if (typeof model[key] === "undefined") return;
+      const hash = Hashing.hash((model as any)[key]);
+      if (oldModel && (model as any)[key] === hash) return;
+      model[key] = hash;
+    }
+
+  // if (!transformer)
+  //   transformer = (target: any, propertyKey?: any) =>
+  //     apply(onCreateUpdate(hashOnCreateUpdate), propMetadata(DBKeys.HASH, {}))(
+  //       target,
+  //       propertyKey
+  //     );
+  function innerSensitive(target: any, propertyKey?: any) {
+    return apply(
+      ...(transformer ? [transformer] : []),
+      after(
+        [
+          OperationKeys.READ,
+          OperationKeys.UPDATE,
+          OperationKeys.DELETE,
+          OperationKeys.CREATE,
+        ],
+        sensitivePropertyHandler
+      ),
+      propMetadata(Metadata.key(DBKeys.SENSITIVE, propertyKey), {})
+    )(target, propertyKey);
+  }
+  return Decoration.for(DBKeys.SENSITIVE).define(innerSensitive).apply();
 }
