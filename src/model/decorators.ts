@@ -3,12 +3,19 @@ import { Hashing, Model, type } from "@decaf-ts/decorator-validation";
 import { onCreate, onCreateUpdate, onUpdate } from "../operations/decorators";
 import { IRepository } from "../interfaces/IRepository";
 import { InternalError, ValidationError } from "../repository/errors";
-import { CrudOperations, GroupSort, OperationKeys } from "../operations";
+import {
+  after,
+  CrudOperations,
+  GroupSort,
+  OperationKeys,
+  sensitivePropertyHandler,
+} from "../operations";
 import {
   Decoration,
   propMetadata,
   apply,
   Metadata,
+  Constructor,
 } from "@decaf-ts/decoration";
 import { ContextOfRepository } from "../repository/index";
 
@@ -392,4 +399,73 @@ export function transient() {
       );
     })
     .apply();
+}
+
+/**
+ * @description Marks a model property as sensitive from read and update results
+ * @summary Registers metadata identifying the property as sensitive, transforms it during create and update operations using the supplied function (hashing by default), and removes it from returned models.
+ * @param {((value: any) => any) | null} [transformer=Hashing.hash(value)] - Function used to transform the property value; pass null to disable transformation
+ * @return {PropertyDecorator} A decorator that can be applied to class properties
+ * @function sensitive
+ * @category Property Decorators
+ * @mermaid
+ * sequenceDiagram
+ *   participant Developer
+ *   participant sensitive as @sensitive
+ *   participant Metadata
+ *   participant Repository
+ *   participant Model
+ *
+ *   Developer->>sensitive: Apply @sensitive() to property
+ *   sensitive->>Metadata: Store sensitive metadata for property
+ *   sensitive->>Repository: Register after read/update handler
+ *   Repository->>Model: Execute read or update
+ *   Repository->>sensitive: Invoke sensitivePropertyHandler
+ *   sensitive->>Model: Remove sensitive property
+ *   Repository-->>Developer: Return sanitized model
+ */
+export function sensitive(
+  transformer: ((value: any) => any) | null = Hashing.hash.bind(Hashing)
+) {
+
+  const transformerDecorator =
+    transformer === null ? null : onCreateUpdate(transformSensitiveValue);
+
+  function transformSensitiveValue<
+    M extends Model,
+    R extends IRepository<M, any>,
+    V extends object,
+  >(
+    this: R,
+    context: ContextOfRepository<R>,
+    data: V,
+    key: keyof M,
+    model: M,
+    oldModel?: M
+  ): void {
+    const value = (model as any)[key];
+    if (typeof value === "undefined") return;
+    if (oldModel && value === (oldModel as any)[key]) return;
+    if (transformer) (model as any)[key] = transformer(value);
+    // If it defaults to hashing, we add the metadata as in hash decorator
+    if (transformer === undefined)
+      Metadata.set(model.constructor as Constructor, DBKeys.HASH, {});
+  }
+
+  function innerSensitive(target: any, propertyKey?: any) {
+    return apply(
+      ...(transformerDecorator ? [transformerDecorator] : []),
+      after(
+        [
+          OperationKeys.READ,
+          OperationKeys.UPDATE,
+          OperationKeys.DELETE,
+          OperationKeys.CREATE,
+        ],
+        sensitivePropertyHandler
+      ),
+      propMetadata(Metadata.key(DBKeys.SENSITIVE, propertyKey), {})
+    )(target, propertyKey);
+  }
+  return Decoration.for(DBKeys.SENSITIVE).define(innerSensitive).apply();
 }

@@ -29,6 +29,8 @@ import {
   Metadata,
   Constructor,
 } from "@decaf-ts/decoration";
+import { DBKeys } from "../model/constants";
+import type { ContextOfRepository } from "../repository/types";
 
 /**
  * @description Represents sorting parameters for grouping decorators
@@ -47,14 +49,14 @@ export type GroupSort = {
 
 const defaultPriority = 50;
 
- const DefaultGroupSort: GroupSort = { priority: defaultPriority };
+const DefaultGroupSort: GroupSort = { priority: defaultPriority };
 
- const crudOperationSet = new Set<CrudOperations>([
-   OperationKeys.CREATE,
-   OperationKeys.READ,
-   OperationKeys.UPDATE,
-   OperationKeys.DELETE,
- ]);
+const crudOperationSet = new Set<CrudOperations>([
+  OperationKeys.CREATE,
+  OperationKeys.READ,
+  OperationKeys.UPDATE,
+  OperationKeys.DELETE,
+]);
 
 const bulkOperationSet = new Set<BulkCrudOperations>(
   Object.values(BulkCrudOperationKeys) as BulkCrudOperations[]
@@ -461,8 +463,7 @@ export function on<V = object>(
  */
 export function afterCreateUpdate<V = object>(
   handler:
-    | StandardOperationHandler<any, any, V>
-    | UpdateOperationHandler<any, any, V>,
+    StandardOperationHandler<any, any, V> | UpdateOperationHandler<any, any, V>,
   data: V,
   groupsort?: GroupSort
 ) {
@@ -582,6 +583,58 @@ export function after<V = object>(
   groupsort?: GroupSort
 ) {
   return operation(OperationKeys.AFTER, op, handler, data, groupsort);
+}
+
+/**
+ * @description Removes a sensitive property from a model after it is loaded or updated
+ * @summary Deletes the property from the model instance unless the operation context explicitly opts into including sensitive properties. This prevents sensitive data, such as passwords, from being exposed by read or update results, behaving like excluding the property from a select query.
+ * @template M - The model type extending Model
+ * @template R - The repository type extending IRepository
+ * @template V - The metadata type
+ * @param {ContextOfRepository<R>} context - The operation context
+ * @param {V} data - Metadata associated with the decorator
+ * @param {keyof M} key - The sensitive property key
+ * @param {M} model - The model from which the sensitive property should be removed
+ * @return {void}
+ * @function sensitivePropertyHandler
+ * @category Property Decorators
+ */
+export function sensitivePropertyHandler<
+  M extends Model,
+  R extends IRepository<M, any>,
+  V extends object,
+>(
+  this: R,
+  context: ContextOfRepository<R>,
+  data: V,
+  key: keyof M,
+  model: M
+): void {
+  if (
+    (typeof context?.get === "function" &&
+    context.get("includeSensitiveProperties" as any)) || !model
+  )
+    return;
+  delete (model as any)[key];
+}
+
+/**
+ * @description Retrieves the sensitive property names for a model
+ * @summary Reads the sensitive decorator metadata from the model and returns the property keys marked with {@link sensitive}.
+ * @template M - The model type extending Model
+ * @param {M | Constructor<M>} model - The model instance or constructor to inspect
+ * @return {(keyof M)[]} The sensitive property keys
+ * @function getSensitiveProperties
+ * @category Module
+ */
+export function getSensitiveProperties<M extends Model>(
+  model: M | Constructor<M>
+): (keyof M)[] {
+  const constr = (
+    typeof model === "function" ? model : model.constructor
+  ) as Constructor<M>;
+  const meta = Metadata.get(constr, DBKeys.SENSITIVE);
+  return meta ? (Object.keys(meta || {}) as (keyof M)[]) : [];
 }
 
 /**
@@ -741,12 +794,9 @@ export function storeHandlerMetadata<P extends any[]>(
       descriptor?: any
     ) {
       const owner =
-        typeof target === "function"
-          ? target
-          : target?.constructor ?? target;
+        typeof target === "function" ? target : (target?.constructor ?? target);
       const current = Metadata.get(owner, key) as
-        | { args?: any[]; handler?: StoredHandler }
-        | undefined;
+        { args?: any[]; handler?: StoredHandler } | undefined;
 
       const own = params as any[];
       const ownTargets = Array.isArray(own[0])
@@ -759,14 +809,15 @@ export function storeHandlerMetadata<P extends any[]>(
       const mergedTargets =
         ownTargets && currentTargets
           ? dedupeBlockTargets([...currentTargets, ...ownTargets])
-          : ownTargets ?? currentTargets;
+          : (ownTargets ?? currentTargets);
 
       const previousTargets = currentTargets ?? [];
       const previousHandler = current?.handler
-        ? (_targets: BlockOperationDescriptor[], kind: BlockOperationKind, value: string) =>
-            Boolean(
-              current.handler!(previousTargets, kind, value)
-            )
+        ? (
+            _targets: BlockOperationDescriptor[],
+            kind: BlockOperationKind,
+            value: string
+          ) => Boolean(current.handler!(previousTargets, kind, value))
         : undefined;
 
       const ownHandler = (
@@ -781,7 +832,7 @@ export function storeHandlerMetadata<P extends any[]>(
               kind: BlockOperationKind,
               value: string
             ) => boolean
-          )((ownTargets ?? []), kind, value)
+          )(ownTargets ?? [], kind, value)
         );
 
       const composedHandler: StoredHandler = previousHandler
@@ -828,10 +879,7 @@ function matchesTarget(
   value: string
 ): boolean {
   if (target.kind !== kind) return false;
-  if (
-    target.kind === "bulk" &&
-    target.value === BulkOperationBlockTarget.ALL
-  ) {
+  if (target.kind === "bulk" && target.value === BulkOperationBlockTarget.ALL) {
     return true;
   }
   return target.value === value;
@@ -843,7 +891,11 @@ export const BlockOperations = (operations: BlockOperationsInput) => {
     [BlockOperationDescriptor[], BlockOperationKind, string]
   >(
     OperationKeys.REFLECT + OperationKeys.BLOCK,
-    (targets: BlockOperationDescriptor[], kind: BlockOperationKind, value: string) => {
+    (
+      targets: BlockOperationDescriptor[],
+      kind: BlockOperationKind,
+      value: string
+    ) => {
       return targets.some((target) => matchesTarget(target, kind, value));
     }
   )(targets);
@@ -896,7 +948,10 @@ function invokeBlockOperationIfHandler(
         target.kind === "crud"
     );
     const operations = crudTargets.map((target) => target.value);
-    return (handler as LegacyBlockOperationHandler)(operations, value as CrudOperations);
+    return (handler as LegacyBlockOperationHandler)(
+      operations,
+      value as CrudOperations
+    );
   }
 
   return (handler as BlockOperationIfHandler)(targets, kind, value);
@@ -909,6 +964,9 @@ export const BlockOperationIf = (
     [BlockOperationDescriptor[], BlockOperationKind, string]
   >(
     OperationKeys.REFLECT + OperationKeys.BLOCK,
-    (targets: BlockOperationDescriptor[], kind: BlockOperationKind, value: string) =>
-      invokeBlockOperationIfHandler(handler, targets, kind, value)
+    (
+      targets: BlockOperationDescriptor[],
+      kind: BlockOperationKind,
+      value: string
+    ) => invokeBlockOperationIfHandler(handler, targets, kind, value)
   )();

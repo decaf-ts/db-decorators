@@ -26,4 +26,5 @@ export const DefaultRepositoryFlags: Omit<
   mergeForUpdate: true,
   applyUpdateValidation: true,
   allowGenerationOverride: false,
+  includeSensitiveProperties: false,
 };

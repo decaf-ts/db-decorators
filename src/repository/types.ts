@@ -37,6 +37,7 @@ export type ContextFlags<LOG extends Logger> = {
  * @property {OperationKeys} [operation] - The type of operation being performed
  * @property {boolean} breakOnHandlerError - Whether to stop processing on handler errors
  * @property {boolean} rebuildWithTransient - Whether to include transient properties when rebuilding models
+ * @property {boolean} includeSensitiveProperties - Whether sensitive properties should be kept when loading models
  * @memberOf module:db-decorators
  */
 export interface RepositoryFlags<LOG extends Logger = Logger>
@@ -60,6 +61,7 @@ export interface RepositoryFlags<LOG extends Logger = Logger>
   applyUpdateValidation: boolean;
   correlationId?: string;
   allowGenerationOverride: boolean;
+  includeSensitiveProperties: boolean;
 }
 
 export type LoggerOfFlags<R extends ContextFlags<any>> =

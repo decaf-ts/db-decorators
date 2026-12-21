@@ -17,6 +17,7 @@ export const DBKeys = {
   READONLY: "readonly",
   TIMESTAMP: "timestamp",
   TRANSIENT: "transient",
+  SENSITIVE: "sensitive",
   HASH: "hash",
   COMPOSED: "composed",
   GENERATED: "generated",
