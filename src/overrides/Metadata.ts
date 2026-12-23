@@ -11,7 +11,7 @@ declare module "@decaf-ts/decoration" {
      *
      * @template M - The model type extending from Model
      * @param {Constructor<M>} model - The constructor of the target model class
-     * @param {keyof M} propertyKey - The property key to store metadata for
+     * @param {string} propertyKey - The property key to store metadata for
      * @param {string} operation - The type of operation being done. Eg. on.update
      * @param {any} metadata - The metadata to store to for the operation
      * @return {void}
@@ -45,7 +45,7 @@ declare module "@decaf-ts/decoration" {
      *
      * @template M - The model type extending from Model
      * @param {Constructor<M>} model - The constructor of the target model class
-     * @param {keyof M} propertyKey - The property key to store metadata for
+     * @param {string} propertyKey - The property key to store metadata for
      * @param {string} operation - The type of operation being done. Eg. on.update
      * @return {any} metadata - The metadata to store to for the operation
      *
