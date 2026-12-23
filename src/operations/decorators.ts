@@ -593,7 +593,7 @@ export function after<V = object>(
  * @template V - The metadata type
  * @param {ContextOfRepository<R>} context - The operation context
  * @param {V} data - Metadata associated with the decorator
- * @param {keyof M} key - The sensitive property key
+ * @param {string} key - The sensitive property key
  * @param {M} model - The model from which the sensitive property should be removed
  * @return {void}
  * @function sensitivePropertyHandler
@@ -623,7 +623,7 @@ export function sensitivePropertyHandler<
  * @summary Reads the sensitive decorator metadata from the model and returns the property keys marked with {@link sensitive}.
  * @template M - The model type extending Model
  * @param {M | Constructor<M>} model - The model instance or constructor to inspect
- * @return {(keyof M)[]} The sensitive property keys
+ * @return {string[]} The sensitive property keys
  * @function getSensitiveProperties
  * @category Module
  */
