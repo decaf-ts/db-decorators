@@ -404,7 +404,7 @@ export function transient() {
 /**
  * @description Marks a model property as sensitive from read and update results
  * @summary Registers metadata identifying the property as sensitive, transforms it during create and update operations using the supplied function (hashing by default), and removes it from returned models.
- * @param {((value: any) => any) | null} [transformer=Hashing.hash(value)] - Function used to transform the property value; pass null to disable transformation
+ * @param {function(any): any|null} [transformer=Hashing.hash(value)] - Function used to transform the property value; pass null to disable transformation
  * @return {PropertyDecorator} A decorator that can be applied to class properties
  * @function sensitive
  * @category Property Decorators
