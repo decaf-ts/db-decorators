@@ -3,13 +3,22 @@ import "@decaf-ts/decorator-validation";
 import { ComposedFromMetadata } from "../model/index";
 import { Context } from "../repository/index";
 import { Serializer } from "@decaf-ts/decorator-validation";
+import type { SegregationResult } from "./overrides";
 
 declare module "@decaf-ts/decorator-validation" {
   export interface Model {
+    /**
+     * @description Checks whether the model is marked transient.
+     * @summary Reads the model's transient metadata.
+     * @returns {boolean} `true` when the model is transient.
+     */
     isTransient(): boolean;
-    segregate<M extends Model<boolean>>(
-      this: M
-    ): { model: M; transient?: Record<keyof M, M[keyof M]> };
+    /**
+     * @description Segregates this model instance.
+     * @summary Delegates to {@link Model.segregate} using the current instance.
+     * @returns {SegregationResult<M>} The segregation result for this instance.
+     */
+    segregate<M extends Model<boolean>>(this: M): SegregationResult<M>;
   }
 
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -45,44 +54,78 @@ declare module "@decaf-ts/decorator-validation" {
       model: M | Constructor<M>
     ): boolean;
     /**
-     * @description Separates transient properties from a model
-     * @summary Extracts properties marked as transient into a separate object
-     * @template M - Type extending Model
-     * @param {M} model - The model instance to process
-     * @return {Object} Object containing the model without transient properties and a separate transient object
-     * @property {M} model - The model with transient properties removed
-     * @property {Record<string, any>} [transient] - Object containing the transient properties
+     * @description Separates transient properties from a model.
+     * @summary When the model is transient, iterates the decorated properties in
+     * a single pass, rebuilding the persistent model and extracting transient
+     * values while consulting every classifier registered through
+     * `registerSegregateClassifier` in the same pass. Extension buckets
+     * are merged into the returned {@link SegregationResult}. When the model is
+     * not transient, returns `{ model }` unchanged.
+     * @template M The model type extending Model.
+     * @param {M} model - The model instance to process.
+     * @returns {SegregationResult<M>} Object containing the rebuilt model, optional transient properties, and any registered extension buckets.
+     * @property {M} model - The rebuilt model with transient properties removed.
+     * @property {Record<string, any>} [transient] - Object containing the transient properties.
+     * @throws {SerializationError} If reading a transient property throws.
+     * @throws {InternalError} If a registered classifier returns an undeclared bucket.
      * @function segregate
      * @mermaid
      * sequenceDiagram
+     *   %%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#E3F0FB', 'lineColor': '#4F81BD', 'activationBkgColor': '#E3F0FB', 'activationBorderColor': '#4F81BD'}}}%%
+     *   autonumber
      *   participant Caller
-     *   participant modelToTransient
-     *   participant isTransient
-     *   participant Metadata.validatableProperties
+     *   participant Model
+     *   participant Metadata
+     *   participant Classifiers as Registered classifiers
      *
-     *   Caller->>modelToTransient: model
-     *   modelToTransient->>isTransient: check if model is transient
-     *   isTransient-->>modelToTransient: transient status
+     *   Caller->>Model: segregate(model)
+     *   activate Model
+     *   Model->>Metadata: isTransient(model)
+     *   activate Metadata
+     *   Metadata-->>Model: transient status
+     *   deactivate Metadata
      *   alt model is not transient
-     *     modelToTransient-->>Caller: {model}
+     *     Model-->>Caller: { model }
      *   else model is transient
-     *     modelToTransient->>Metadata.validatableProperties: get decorated properties, combine with model props
-     *     modelToTransient->>get transient properties from Metadata
-     *     modelToTransient->>modelToTransient: separate properties
-     *     modelToTransient->>Model.build: rebuild model without transient props
-     *     modelToTransient-->>Caller: {model, transient}
+     *     Model->>Metadata: validatableProperties and transient metadata
+     *     activate Metadata
+     *     Metadata-->>Model: decorated and transient properties
+     *     deactivate Metadata
+     *     Model->>Classifiers: prepare(model) once per extension
+     *     activate Classifiers
+     *     Classifiers-->>Model: per-model state
+     *     deactivate Classifiers
+     *     loop each decorated property
+     *       Model->>Classifiers: classify(context, state)
+     *       activate Classifiers
+     *       Classifiers-->>Model: declared bucket values or undefined
+     *       deactivate Classifiers
+     *       Note over Model: store property and merge extension buckets
+     *     end
+     *     Model->>Model: rebuild persistent model
+     *     Model-->>Caller: SegregationResult
      *   end
+     *   deactivate Model
      */
     function segregate<M extends Model<boolean>>(
       model: M
-    ): { model: M; transient?: Record<keyof M, M[keyof M]> };
+    ): SegregationResult<M>;
     /**
      * @description Merges two model instances into a new instance.
-     * @summary Creates a new model instance by combining properties from an old model and a new model.
-     * Properties from the new model override properties from the old model if they are defined.
-     * @param {M} oldModel - The original model instance
-     * @param {M} model - The new model instance with updated properties
-     * @return {M} A new model instance with merged properties
+     * @summary Creates a new model instance by combining properties from an old
+     * model and a new model. This is the canonical single owner of
+     * `Model.merge` (moved from `@decaf-ts/core`). Properties from the new
+     * model override properties from the old model when they are defined:
+     * `undefined` in the new model keeps the old value, while an explicit
+     * `null` clears the property (for a `@list()` relation, `null` is
+     * normalised to `[]`). Values are passed through the constructor, preserving
+     * its argument semantics.
+     * @template M The model type extending Model.
+     * @param {M} oldModel - The original model instance.
+     * @param {M} newModel - The new model instance with updated properties.
+     * @param {Constructor<M>} [constructor] - Optional constructor used to build the merged instance; defaults to `oldModel.constructor`.
+     * @returns {M} A new model instance with merged properties.
+     * @function merge
      */
     function merge<M extends Model<boolean>>(
       oldModel: M,
@@ -111,8 +154,30 @@ declare module "@decaf-ts/decorator-validation" {
       ctx: Context<any>
     ): boolean;
 
+    /**
+     * @description Resolves the version property of a model.
+     * @summary Returns the property carrying the version, preferring a
+     * `persistent-version` declaration (`@persistentVersion()` or
+     * `@version(true)`) over the standard `DBKeys.VERSION` metadata
+     * (`@version()`).
+     * @template M The model type extending Model.
+     * @param {M} model - The model instance whose version property is resolved.
+     * @returns {string} The version property key.
+     * @throws {InternalError} If the model declares no version property.
+     * @function versionProp
+     */
     function versionProp<M extends Model<boolean>>(model: M): keyof M;
 
+    /**
+     * @description Reads a model's numeric version.
+     * @summary Resolves the version property through {@link Model.versionProp}
+     * and returns its value, which must be a number greater than or equal to 1.
+     * @template M The model type extending Model.
+     * @param {M} model - The model instance whose version is read.
+     * @returns {number} The version value.
+     * @throws {InternalError} If no version property exists or its value is not a positive number.
+     * @function versionOf
+     */
     function versionOf<M extends Model<boolean>>(model: M): number;
 
     function propSerializedBy<M extends Model<boolean>>(

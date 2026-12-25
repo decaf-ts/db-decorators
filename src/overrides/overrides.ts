@@ -13,6 +13,141 @@ import { InternalError, SerializationError } from "../repository/errors";
 import { ComposedFromMetadata } from "../model/decorators";
 import { Context } from "../repository/Context";
 
+const PERSISTENT_VERSION = "persistent-version";
+
+/**
+ * @description Result produced by {@link Model.segregate}.
+ * @summary Carries the segregated model plus optional detached property
+ * buckets. When the model is transient, `model` is rebuilt from the
+ * non-transient decorated properties and `transient` holds the transient
+ * property values; extension classifiers registered through
+ * {@link registerSegregateClassifier} add their own buckets to the same result.
+ * @template M The model type being segregated.
+ * @interface SegregationResult
+ * @property {M} model - The segregated model, rebuilt from persistent properties when transient.
+ * @property {Record<string, any>} [transient] - Values of properties marked as transient.
+ * @memberOf module:db-decorators
+ */
+export interface SegregationResult<M extends Model> {
+  model: M;
+  transient?: Record<keyof M, M[keyof M]>;
+}
+
+/**
+ * @description Context passed to a segregation classifier for one property.
+ * @summary Describes the decorated property currently visited by
+ * {@link Model.segregate} so an extension classifier can decide which of its
+ * declared buckets should receive the value.
+ * @interface SegregateClassifierContext
+ * @property {any} model - The model instance being segregated.
+ * @property {PropertyKey} property - The decorated property key being processed.
+ * @property {any} value - The value read for the property.
+ * @property {boolean} isTransient - Whether the property is marked transient.
+ * @memberOf module:db-decorators
+ */
+export interface SegregateClassifierContext {
+  model: any;
+  property: PropertyKey;
+  value: any;
+  isTransient: boolean;
+}
+
+/**
+ * @description Classifies one decorated property into extension-owned buckets.
+ * @summary Callback invoked once per decorated property during
+ * {@link Model.segregate}. It returns a map of bucket names to values, or
+ * `undefined` when the property does not belong to any of the extension's
+ * declared buckets. Every returned bucket must be declared by the owning
+ * {@link SegregateExtension}; returning an undeclared bucket causes segregation
+ * to throw.
+ * @template State The per-model state type produced by {@link SegregateExtension.prepare}.
+ * @param {SegregateClassifierContext} context - The property classification context.
+ * @param {State} state - The state prepared for the current model.
+ * @returns {Record<string, any> | undefined} Bucket values keyed by bucket name, or `undefined` to skip the property.
+ * @typedef SegregateClassifier
+ * @memberOf module:db-decorators
+ */
+export type SegregateClassifier<State = any> = (
+  context: SegregateClassifierContext,
+  state: State
+) => Record<string, any> | undefined;
+
+/**
+ * @description Descriptor for an additive segregation classifier extension.
+ * @summary Declares the extra buckets an extension owns, an optional per-model
+ * preparation hook, and the classifier invoked for each decorated property
+ * during {@link Model.segregate}. The declared buckets are created once per
+ * segregation run and populated in the same single pass over decorated
+ * properties as the built-in `model` and `transient` buckets.
+ * @template State The state type shared between `prepare` and `classify`.
+ * @interface SegregateExtension
+ * @property {string[]} buckets - Names of the extension-owned buckets; `model` and `transient` are reserved and must not be declared.
+ * @property {function(any): State} [prepare] - Optional hook computing per-model state before classification starts.
+ * @property {SegregateClassifier<State>} classify - Callback invoked for each decorated property.
+ * @memberOf module:db-decorators
+ */
+export interface SegregateExtension<State = any> {
+  buckets: string[];
+  prepare?: (model: any) => State;
+  classify: SegregateClassifier<State>;
+}
+
+const segregateClassifiers = new Map<string, SegregateExtension>();
+const segregateBucketOwners = new Map<string, string>();
+
+/**
+ * @description Registers an additive classifier for {@link Model.segregate}.
+ * @summary Registers one classifier per key. Re-registering a key with the
+ * identical extension object is idempotent; any different extension for an
+ * existing key throws. Bucket names must be unique across classifiers and the
+ * reserved `model` and `transient` buckets cannot be claimed. Once registered,
+ * the extension's buckets are created and filled in the same single pass over
+ * decorated properties as the built-in buckets (only when the model is
+ * transient). A classifier that returns a bucket it did not declare causes
+ * {@link Model.segregate} to throw.
+ * @template State The state type produced by the extension's `prepare` hook and passed to `classify`.
+ * @param {string} key - Unique classifier key; must not be empty.
+ * @param {SegregateExtension<State>} extension - Classifier extension declaring its buckets and hooks.
+ * @returns {void} Returns nothing.
+ * @throws {InternalError} If the key is empty, already registered with a different extension, claims a reserved or already-owned bucket, or returns an undeclared bucket during segregation.
+ * @function registerSegregateClassifier
+ * @example
+ * import { registerSegregateClassifier } from "@decaf-ts/db-decorators";
+ *
+ * registerSegregateClassifier("audit", {
+ *   buckets: ["audit"],
+ *   classify: ({ property, value }) =>
+ *     String(property).startsWith("audit") ? { audit: value } : undefined,
+ * });
+ * @memberOf module:db-decorators
+ */
+export function registerSegregateClassifier<State = any>(
+  key: string,
+  extension: SegregateExtension<State>
+): void {
+  if (!key)
+    throw new InternalError("Segregate classifier key must not be empty");
+  const existing = segregateClassifiers.get(key);
+  if (existing) {
+    if (existing === (extension as unknown as SegregateExtension)) return;
+    throw new InternalError(`Segregate classifier conflict for key ${key}`);
+  }
+  const buckets = [...new Set(extension.buckets || [])];
+  for (const bucket of buckets) {
+    if (bucket === "model" || bucket === "transient")
+      throw new InternalError(
+        `Segregate classifier ${key} cannot claim reserved bucket ${bucket}`
+      );
+    const owner = segregateBucketOwners.get(bucket);
+    if (owner && owner !== key)
+      throw new InternalError(
+        `Segregate bucket ${bucket} already owned by classifier ${owner}`
+      );
+  }
+  for (const bucket of buckets) segregateBucketOwners.set(bucket, key);
+  segregateClassifiers.set(key, extension as unknown as SegregateExtension);
+}
+
 Model.prototype.isTransient = function (): boolean {
   return Metadata.isTransient(this);
 };
@@ -107,48 +242,106 @@ Model.prototype.hasErrors = function <M extends Model<true | false>>(
   }
 };
 
+/**
+ * @description Segregates this model instance.
+ * @summary Delegates to {@link Model.segregate} using the current instance.
+ * @template M The model type being segregated.
+ * @returns {SegregationResult<M>} The segregation result for this instance.
+ * @function segregate
+ * @memberOf module:db-decorators
+ */
 Model.prototype.segregate = function segregate<M extends Model>(
   this: M
-): { model: M; transient?: Record<keyof M, M[keyof M]> } {
+): SegregationResult<M> {
   return Model.segregate(this);
 };
 
+/**
+ * @description Segregates a model into persistent, transient, and extension buckets.
+ * @summary When the model is not transient, returns `{ model }` unchanged without
+ * consulting classifiers. Otherwise iterates the decorated properties once,
+ * splitting them into the rebuilt `model` and `transient` buckets while invoking
+ * every registered {@link SegregateExtension} classifier in the same pass and
+ * merging the extension buckets into the result. Transient property read errors
+ * are wrapped in {@link SerializationError}; an undeclared classifier bucket
+ * raises {@link InternalError}.
+ * @template M The model type being segregated.
+ * @param {M} model - The model instance to segregate.
+ * @returns {SegregationResult<M>} The rebuilt model together with transient and extension buckets.
+ * @throws {SerializationError} If reading a transient property throws.
+ * @throws {InternalError} If a registered classifier returns an undeclared bucket.
+ * @function segregate
+ * @memberOf module:db-decorators
+ */
 (Model as any).segregate = function segregate<M extends Model>(
   model: M
-): { model: M; transient?: Record<keyof M, M[keyof M]> } {
+): SegregationResult<M> {
   if (!Metadata.isTransient(model)) return { model: model };
   const decoratedProperties = Metadata.validatableProperties(
     model.constructor as any
   );
 
-  const transientProps = Metadata.get(
-    model.constructor as any,
-    DBKeys.TRANSIENT
+  const transientProps =
+    Metadata.get(model.constructor as any, DBKeys.TRANSIENT) || {};
+
+  const extensions = [...segregateClassifiers.entries()].map(
+    ([key, extension]) => ({
+      key,
+      extension,
+      state: extension.prepare ? extension.prepare(model) : undefined,
+    })
   );
 
-  const result = {
-    model: {} as Record<string, any>,
-    transient: {} as Record<string, any>,
+  const result: Record<string, any> = {
+    model: {},
+    transient: {},
   };
+  for (const { extension } of extensions) {
+    for (const bucket of extension.buckets) {
+      if (!result[bucket]) result[bucket] = {};
+    }
+  }
+
   for (const key of decoratedProperties) {
     const isTransient = Object.keys(transientProps).includes(key);
+    let value: any;
     if (isTransient) {
-      result.transient = result.transient || {};
       try {
-        result.transient[key] = model[key as keyof M];
+        value = model[key as keyof M];
       } catch (e: unknown) {
         throw new SerializationError(
           `Failed to serialize transient property ${key}: ${e}`
         );
       }
+      result.transient[key] = value;
     } else {
-      result.model = result.model || {};
-      result.model[key] = (model as Record<string, any>)[key];
+      value = (model as Record<string, any>)[key];
+      result.model[key] = value;
+    }
+    for (const { key: extensionKey, extension, state } of extensions) {
+      const classified = extension.classify(
+        {
+          model,
+          property: key,
+          value,
+          isTransient,
+        },
+        state
+      );
+      if (!classified) continue;
+      for (const [bucket, bucketValue] of Object.entries(classified)) {
+        if (!extension.buckets.includes(bucket))
+          throw new InternalError(
+            `Segregate classifier ${extensionKey} returned undeclared bucket ${bucket}`
+          );
+        result[bucket] = result[bucket] || {};
+        result[bucket][key] = bucketValue;
+      }
     }
   }
 
   result.model = Model.build(result.model, model.constructor.name);
-  return result as { model: M; transient?: Record<keyof M, M[keyof M]> };
+  return result as SegregationResult<M>;
 };
 
 (Metadata as any).pk = function pk<M extends Model>(
@@ -207,12 +400,20 @@ Model.prototype.segregate = function segregate<M extends Model>(
 
 /**
  * @description Merges two model instances into a new instance.
- * @summary Creates a new model instance by combining properties from an old model and a new model.
- * Properties from the new model override properties from the old model if they are defined.
- * @template {M} - Type extending Model
- * @param {M} oldModel - The original model instance
- * @param {M} model - The new model instance with updated properties
- * @return {M} A new model instance with merged properties
+ * @summary Creates a new model instance by combining properties from an old
+ * model and a new model. This is the canonical single owner of `Model.merge`
+ * (moved from `@decaf-ts/core`). Properties from the new model override
+ * properties from the old model when they are defined: `undefined` in the new
+ * model keeps the old value, while an explicit `null` clears the property (for
+ * a `@list()` relation, `null` is normalised to `[]`). Values are passed
+ * through the constructor, preserving its argument semantics.
+ * @template M The model type being merged.
+ * @param {M} oldModel - The original model instance.
+ * @param {M} newModel - The new model instance with updated properties.
+ * @param {Constructor<M>} [constructor] - Optional constructor used to build the merged instance; defaults to `oldModel.constructor`.
+ * @returns {M} A new model instance with merged properties.
+ * @function merge
+ * @memberOf module:db-decorators
  */
 (Model as any).merge = function merge<M extends Model>(
   oldModel: M,
@@ -220,14 +421,35 @@ Model.prototype.segregate = function segregate<M extends Model>(
   constructor?: Constructor<M>
 ): M {
   constructor = constructor || (oldModel.constructor as Constructor<M>);
-  const extractData = (model: M) =>
+
+  const isListRelation = (clazz: Constructor<M>, key: string): boolean => {
+    try {
+      return !!Metadata.get(
+        clazz,
+        Metadata.key(ValidationKeys.REFLECT, key, ValidationKeys.LIST)
+      );
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    } catch (e: unknown) {
+      return false;
+    }
+  };
+
+  const extract = (model: M) =>
     Object.entries(model).reduce((accum: Record<string, any>, [key, val]) => {
-      if (typeof val !== "undefined" && val !== null) accum[key] = val;
+      if (typeof val !== "undefined") accum[key] = val;
       return accum;
     }, {});
 
-  const data = Object.assign({}, extractData(oldModel), extractData(newModel));
-  return new constructor(data);
+  const merged = new constructor(
+    Object.assign({}, extract(oldModel), extract(newModel))
+  );
+  for (const [key, val] of Object.entries(newModel)) {
+    if (val !== null) continue;
+    (merged as Record<string, any>)[key] = isListRelation(constructor, key)
+      ? []
+      : null;
+  }
+  return merged;
 }.bind(Model);
 
 (Metadata as any).saveOperation = function saveOperation<M extends Model>(
@@ -285,15 +507,47 @@ Model.prototype.segregate = function segregate<M extends Model>(
   return true;
 }.bind(Model);
 
+/**
+ * @description Resolves the version property of a model.
+ * @summary Reads the model's version metadata and returns the property that
+ * carries the version. A `persistent-version` declaration
+ * (`@persistentVersion()` or `@version(true)`) takes precedence over the
+ * standard `DBKeys.VERSION` metadata (`@version()`).
+ * @template M The model type.
+ * @param {M} model - The model instance whose version property is resolved.
+ * @returns {string} The version property key.
+ * @throws {InternalError} If the model declares no version property.
+ * @function versionProp
+ * @memberOf module:db-decorators
+ */
 (Model as any).versionProp = function versionProp<M extends Model>(
   model: M
 ): keyof M {
-  const meta = Metadata.get(model.constructor as any);
-  if (!meta || !meta[DBKeys.VERSION as keyof typeof meta])
+  const meta = Metadata.get(model.constructor as any) as any;
+  const persistentMeta = meta?.[PERSISTENT_VERSION];
+  const versionMeta = meta?.[DBKeys.VERSION];
+  const prop =
+    persistentMeta && typeof persistentMeta === "object"
+      ? Object.keys(persistentMeta)[0]
+      : versionMeta && typeof versionMeta === "object"
+        ? Object.keys(versionMeta)[0]
+        : undefined;
+  if (!prop)
     throw new InternalError(`No version found for ${model.constructor.name}`);
-  return Object.keys(meta)[0] as keyof M;
+  return prop as keyof M;
 }.bind(Model);
 
+/**
+ * @description Reads a model's numeric version.
+ * @summary Resolves the version property through {@link Model.versionProp} and
+ * returns its value. The value must be a number greater than or equal to 1.
+ * @template M The model type.
+ * @param {M} model - The model instance whose version is read.
+ * @returns {number} The version value.
+ * @throws {InternalError} If no version property exists or its value is not a positive number.
+ * @function versionOf
+ * @memberOf module:db-decorators
+ */
 (Model as any).versionOf = function versionOf<M extends Model>(
   model: M
 ): number {
