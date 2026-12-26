@@ -1,8 +1,10 @@
 import { it } from "@decaf-ts/for-testing";
-import "../../src/overrides";
+import { installDbDecorators } from "../../src/extensions";
 import { Metadata } from "@decaf-ts/decoration";
 import { Model, ModelBuilder } from "@decaf-ts/decorator-validation";
 import { DBKeys } from "../../src/model/constants";
+
+installDbDecorators();
 
 describe("db-decorators ModelBuilder extensions", () => {
   it("registers persistence metadata via builder helpers", () => {

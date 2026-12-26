@@ -1,4 +1,4 @@
-import "../../src/overrides";
+import { installDbDecorators } from "../../src/extensions";
 import { Hashing } from "@decaf-ts/decorator-validation";
 import { Context } from "../../src/repository/Context";
 import { DBKeys } from "../../src/model/constants";
@@ -16,6 +16,8 @@ import {
 } from "../../src/model/decorators";
 import { DefaultRepositoryFlags, RepositoryFlags } from "../../src/index";
 import { Metadata } from "@decaf-ts/decoration";
+
+installDbDecorators();
 
 // Simple type to satisfy generics
 class C<F extends RepositoryFlags = any> extends Context<F> {

@@ -1,4 +1,4 @@
-import "./validation";
+import { updateKey } from "./validation";
 import {
   date,
   innerValidationDecorator,
@@ -23,6 +23,8 @@ import {
 } from "@decaf-ts/decoration";
 import { ContextOfRepository } from "../repository/index";
 import { generated } from "../model/decorators";
+import { shouldGenerate } from "../introspection";
+import { installDbDecorators } from "../extensions";
 
 /**
  * @description Prevents a property from being modified after initial creation.
@@ -35,6 +37,7 @@ import { generated } from "../model/decorators";
 export function readonly(
   message: string = DEFAULT_ERROR_MESSAGES.READONLY.INVALID
 ) {
+  installDbDecorators();
   const key = DBKeys.READONLY;
   const meta = {
     message: message,
@@ -75,7 +78,7 @@ export async function timestampHandler<
   key: keyof M,
   model: M
 ): Promise<void> {
-  if (Model.shouldGenerate(model, key, context))
+  if (shouldGenerate(model, key, context))
     (model as any)[key] = context.timestamp;
 }
 
@@ -130,8 +133,9 @@ export function timestamp(
   operation: OperationKeys[] = DBOperations.CREATE_UPDATE as unknown as OperationKeys[],
   format: string = DEFAULT_TIMESTAMP_FORMAT
 ) {
+  installDbDecorators();
   const decorationKey = DBKeys.TIMESTAMP;
-  const updateValidationKey = Validation.updateKey(DBKeys.TIMESTAMP);
+  const updateValidationKey = updateKey(DBKeys.TIMESTAMP);
 
   function ts(operation: OperationKeys[], format: string) {
     const decorators: any[] = [
@@ -265,6 +269,7 @@ export async function serializeAfterAll<
  *   M->>C: Return model with deserialized property
  */
 export function serialize(serializer?: Constructor<Serializer<any>>) {
+  installDbDecorators();
   return function (target: object, propertyKey?: any) {
     return apply(
       onCreateUpdate(serializeOnCreateUpdate, { serializer: serializer }),

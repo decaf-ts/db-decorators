@@ -1,9 +1,8 @@
-import { Constructor } from "@decaf-ts/decoration";
-import "@decaf-ts/decorator-validation";
-import { ComposedFromMetadata } from "../model/index";
-import { Context } from "../repository/index";
-import { Serializer } from "@decaf-ts/decorator-validation";
-import type { SegregationResult } from "./overrides";
+import type { Constructor } from "@decaf-ts/decoration";
+import type { ComposedFromMetadata } from "../model/index";
+import type { Context } from "../repository/index";
+import type { Serializer } from "@decaf-ts/decorator-validation";
+import type { SegregationResult } from "../introspection";
 
 declare module "@decaf-ts/decorator-validation" {
   export interface Model {
@@ -191,3 +190,5 @@ declare module "@decaf-ts/decorator-validation" {
     ): boolean;
   }
 }
+
+export {};

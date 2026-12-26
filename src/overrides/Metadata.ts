@@ -1,4 +1,3 @@
-import "@decaf-ts/decoration";
 import type { Constructor } from "@decaf-ts/decoration";
 import type { Model } from "@decaf-ts/decorator-validation";
 
@@ -72,3 +71,5 @@ declare module "@decaf-ts/decoration" {
     function isTransient<M extends Model>(model: M | Constructor<M>): boolean;
   }
 }
+
+export {};

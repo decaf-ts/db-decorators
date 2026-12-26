@@ -1,4 +1,3 @@
-import "../overrides";
 import { IRepository } from "../interfaces/IRepository";
 import { Model } from "@decaf-ts/decorator-validation";
 import { ContextArgs, enforceDBDecorators, reduceErrorsToPrint } from "./utils";
@@ -11,6 +10,7 @@ import {
 import { Context } from "./Context";
 import { PrimaryKeyType, RepositoryFlags } from "./types";
 import { Constructor } from "@decaf-ts/decoration";
+import { merge, pk, pkProps } from "../introspection";
 
 /**
  * @description Base repository implementation providing CRUD operations for models.
@@ -129,7 +129,7 @@ export abstract class Repository<
    * @return The name of the primary key property
    */
   protected get pk(): keyof M {
-    return Model.pk(this.class);
+    return pk(this.class);
   }
 
   /**
@@ -139,7 +139,7 @@ export abstract class Repository<
    * @return {any} The properties of the primary key
    */
   protected get pkProps(): any {
-    return Model.pkProps(this.class);
+    return pkProps(this.class);
   }
 
   protected constructor(clazz?: Constructor<M>) {
@@ -523,7 +523,7 @@ export abstract class Repository<
         Context.childFrom(context, { includeSensitiveProperties: true } as any)
       );
       if (context.get("mergeForUpdate"))
-        model = Model.merge(oldModel, model, this.class);
+        model = merge(oldModel, model, this.class);
     }
 
     if (!ignoreHandlers)
@@ -585,7 +585,7 @@ export abstract class Repository<
       oldModels = await this.readAll(ids as string[], oldModelsContext);
       if (context.get("mergeForUpdate"))
         models = models.map((m, i) =>
-          Model.merge((oldModels as any)[i], m, this.class)
+          merge((oldModels as any)[i], m, this.class)
         );
     }
 

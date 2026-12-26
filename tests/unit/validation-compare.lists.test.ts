@@ -239,9 +239,6 @@ describe("Validation Lists with Update Comparison", () => {
   });
 
   it("should validate serialized lists during update comparison", () => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("../../src/overrides");
-
     @model()
     class SerializedSyncRootModel extends Model {
       @serialize()

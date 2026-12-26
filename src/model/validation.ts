@@ -1,18 +1,118 @@
-import "../overrides";
 import {
   ConditionalAsync,
+  isModel,
+  isPropertyModel,
   Model,
   ModelConditionalAsync,
   ModelErrorDefinition,
   ModelErrors,
   ModelKeys,
   toConditionalPromise,
+  validate,
   Validation,
   ValidationKeys,
   getChildNestedPropsToIgnore,
+  getPropDesignTypes,
+  validationFor,
 } from "@decaf-ts/decorator-validation";
 import { UpdateValidator } from "../validation/validators/UpdateValidator";
 import { Constructor, Metadata } from "@decaf-ts/decoration";
+import {
+  isPropSerialized,
+  pk,
+  propSerializedBy,
+} from "../introspection";
+
+function deserializeSerializedPropsForValidation<M extends Model>(model: M) {
+  const restored: Array<{
+    prop: keyof M;
+    value: M[keyof M];
+  }> = [];
+  const props = Metadata.properties(model.constructor as Constructor<M>) || [];
+
+  for (const prop of props) {
+    if (!isPropSerialized(model, prop as keyof M)) continue;
+    const decorators =
+      validationFor(
+        model.constructor as Constructor<M>,
+        prop as keyof M
+      ) || {};
+    if (!Object.keys(decorators).includes(ValidationKeys.LIST)) continue;
+
+    const value = model[prop as keyof M];
+    if (typeof value !== "string") continue;
+
+    const serialization = propSerializedBy(model, prop as keyof M);
+    try {
+      restored.push({ prop: prop as keyof M, value });
+      model[prop as keyof M] = serialization?.serializer
+        ? (new serialization.serializer().deserialize(value) as M[keyof M])
+        : (JSON.parse(value) as M[keyof M]);
+    } catch {
+      // Leave the raw string in place so validation can still report a useful error.
+    }
+  }
+
+  return () => {
+    for (const { prop, value } of restored) {
+      model[prop] = value;
+    }
+  };
+}
+
+/**
+ * @description Validates a model and optionally compares it to a previous version
+ * @summary Temporarily deserializes custom-serialized properties, validates the model (sync or async), and, when a previous version is supplied and the current model is valid, validates the changes against the previous version. Restores the original property values afterward.
+ * @template M The model type extending Model.
+ * @param {M} model - The model instance to validate.
+ * @param {M | any} [previousVersion] - Optional previous model version for compare validation.
+ * @param {...any} exclusions - Property names excluded from validation.
+ * @returns {ModelConditionalAsync<M>} The validation error definition, or a promise of it for async models.
+ * @function hasErrors
+ * @memberOf module:db-decorators
+ */
+export function hasErrors<M extends Model<true | false>>(
+  model: M,
+  previousVersion?: M | any,
+  ...exclusions: any[]
+): ModelConditionalAsync<M> {
+  if (previousVersion && !(previousVersion instanceof Model)) {
+    exclusions.unshift(previousVersion);
+    previousVersion = undefined;
+  }
+
+  const async = model.isAsync();
+  const restoreCurrent = deserializeSerializedPropsForValidation(model);
+  const restorePrevious = previousVersion
+    ? deserializeSerializedPropsForValidation(previousVersion)
+    : undefined;
+  const restore = () => {
+    restoreCurrent();
+    restorePrevious?.();
+  };
+  const errs = validate(model, async, ...exclusions);
+
+  if (async) {
+    return Promise.resolve(errs).then((resolvedErrs) => {
+      if (resolvedErrs || !previousVersion) {
+        restore();
+        return resolvedErrs;
+      }
+      return Promise.resolve()
+        .then(() =>
+          validateCompare(previousVersion, model, async, ...exclusions)
+        )
+        .finally(restore);
+    }) as any;
+  }
+
+  try {
+    if (errs || !previousVersion) return errs as any;
+    return validateCompare(previousVersion, model, async, ...exclusions) as any;
+  } finally {
+    restore();
+  }
+}
 
 function normalizeSerializedValue<M extends Model>(
   model: M,
@@ -20,10 +120,10 @@ function normalizeSerializedValue<M extends Model>(
   value: any
 ) {
   if (typeof value !== "string") return value;
-  if (!(Model as any).isPropSerialized(model, prop)) return value;
+  if (!isPropSerialized(model, prop)) return value;
 
   try {
-    const serialization = (Model as any).propSerializedBy(model, prop);
+    const serialization = propSerializedBy(model, prop);
     return serialization?.serializer
       ? new serialization.serializer().deserialize(value)
       : JSON.parse(value);
@@ -68,7 +168,7 @@ export function getValidatableUpdateProps<M extends Model>(
       continue;
 
     const decorators =
-      Metadata.validationFor(model.constructor as Constructor, prop) || {};
+      validationFor(model.constructor as Constructor, prop) || {};
 
     // Intentionally leaving this part commented out until all tests are complete
     // const listDecorator = getValidationDecorators(model, prop).decorators.find(
@@ -181,14 +281,14 @@ export function validateDecorators<
         });
 
         const errs = newValues.map((childValue: any) => {
-          if (Model.isModel(childValue)) {
+          if (isModel(childValue)) {
             // Preserve order-independent matching when the model has a pk.
             // For pk-less list items, fall back to validating the nested model directly.
             const oldListModel = (() => {
               try {
-                const id = Model.pk(childValue as any, true);
+                const id = pk(childValue as any, true);
                 return id
-                  ? oldValues.find((el: any) => id === Model.pk(el as any, true))
+                  ? oldValues.find((el: any) => id === pk(el as any, true))
                   : undefined;
               } catch {
                 return undefined;
@@ -291,7 +391,7 @@ export function validateCompare<M extends Model<any>>(
       (oldModel as any)[prop]
     );
 
-    const { designTypes } = Metadata.getPropDesignTypes(
+    const { designTypes } = getPropDesignTypes(
       newModel.constructor as any,
       prop as keyof M
     );
@@ -334,7 +434,7 @@ export function validateCompare<M extends Model<any>>(
 
     // Check for nested model.
     // To prevent unnecessary processing, "propValue" must be defined
-    const isConstr = Model.isPropertyModel(newModel, propKey);
+    const isConstr = isPropertyModel(newModel, propKey);
     const hasPropValue = propValue !== null && propValue !== undefined;
 
     if (hasPropValue && isConstr) {

@@ -18,8 +18,11 @@ import {
   Constructor,
 } from "@decaf-ts/decoration";
 import { ContextOfRepository } from "../repository/index";
+import { shouldGenerate } from "../introspection";
+import { installDbDecorators } from "../extensions";
 
 export function generated(type?: string) {
+  installDbDecorators();
   return function generated(target: object, prop?: any) {
     return propMetadata(Metadata.key(DBKeys.GENERATED, prop), type || true)(
       target,
@@ -71,6 +74,7 @@ export function hashOnCreateUpdate<
  * @category Property Decorators
  */
 export function hash() {
+  installDbDecorators();
   return apply(
     onCreateUpdate(hashOnCreateUpdate),
     propMetadata(DBKeys.HASH, {})
@@ -216,6 +220,7 @@ function composedFrom(
     };
   }
 
+  installDbDecorators();
   return Decoration.for(DBKeys.COMPOSED)
     .define({
       decorator: composedFrom,
@@ -335,7 +340,7 @@ export function versionCreateUpdate(operation: CrudOperations) {
     model: M,
     oldModel?: M
   ) {
-    if (!Model.shouldGenerate(model, key, context)) return;
+    if (!shouldGenerate(model, key, context)) return;
     try {
       switch (operation) {
         case OperationKeys.CREATE:
@@ -369,6 +374,7 @@ export function versionCreateUpdate(operation: CrudOperations) {
  * @category PropertyDecorators
  */
 export function version() {
+  installDbDecorators();
   const key = DBKeys.VERSION;
   return function version(target: any, propertyKey?: any) {
     return Decoration.for(key)
@@ -391,6 +397,7 @@ export function version() {
  * @category PropertyDecorators
  */
 export function transient() {
+  installDbDecorators();
   return Decoration.for(DBKeys.TRANSIENT)
     .define(function transient(model: any, attribute: any) {
       propMetadata(Metadata.key(DBKeys.TRANSIENT, attribute), {})(
@@ -428,6 +435,7 @@ export function sensitive(
   transformer: ((value: any) => any) | null = Hashing.hash.bind(Hashing)
 ) {
 
+  installDbDecorators();
   const transformerDecorator =
     transformer === null ? null : onCreateUpdate(transformSensitiveValue);
 

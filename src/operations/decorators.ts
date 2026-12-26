@@ -30,6 +30,8 @@ import {
   Constructor,
 } from "@decaf-ts/decoration";
 import { DBKeys } from "../model/constants";
+import { readOperation } from "../introspection";
+import { installDbDecorators } from "../extensions";
 import type { ContextOfRepository } from "../repository/types";
 
 /**
@@ -672,11 +674,12 @@ export function operation<V = object>(
   dataToAdd?: V,
   groupsort: GroupSort = DefaultGroupSort
 ) {
+  installDbDecorators();
   return (target: any, propertyKey?: any) => {
     const name = target.constructor.name;
     const decorators = operation.reduce((accum: any[], op) => {
       const compoundKey = baseOp + op;
-      let data = Metadata.readOperation(
+      let data = readOperation(
         target.constructor,
         propertyKey as any,
         compoundKey
@@ -787,6 +790,7 @@ export function storeHandlerMetadata<P extends any[]>(
   key: string,
   handler: (...params: P) => boolean
 ) {
+  installDbDecorators();
   return (...params: Partial<P>) => {
     return function storeHandler(
       target: any,

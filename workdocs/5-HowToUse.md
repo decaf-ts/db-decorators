@@ -4,6 +4,46 @@ This guide provides examples of the main features of `@decaf-ts/db-decorators`.
 
 > `Model`, `@model`, `@required`, and validation decorators come from `@decaf-ts/decorator-validation`. `@id` and the persistence decorators come from `@decaf-ts/db-decorators`. Decorator examples require `experimentalDecorators`, `emitDecoratorMetadata`, and `import "reflect-metadata";`.
 
+## Runtime installation and introspection
+
+Importing `@decaf-ts/db-decorators` no longer registers its library version or
+patches `Model`/`ModelBuilder`/`Validation` as a side effect. Use the
+idempotent facade or the free introspection helpers instead:
+
+```typescript
+import {
+  installDbDecorators,
+  uninstallDbDecorators,
+  pk,
+  pkProps,
+  isTransient,
+  segregate,
+  merge,
+  composedOf,
+  isGenerated,
+  shouldGenerate,
+  versionProp,
+  versionOf,
+  propSerializedBy,
+  isPropSerialized,
+  saveOperation,
+  readOperation,
+  registerSegregateClassifier,
+} from "@decaf-ts/db-decorators";
+
+installDbDecorators(); // installs Model/Metadata/ModelBuilder statics + registers version
+const primaryKey = pk(User);
+
+uninstallDbDecorators();
+```
+
+Identity, model, validation, and operation decorator factories call
+`installDbDecorators()` automatically before writing metadata. Call
+`installDbDecorators()` at bootstrap when you need the legacy statics
+(`Model.pk`, `Model.versionProp`, `ModelBuilder.prototype.composed`, etc.) or
+`Metadata.libraries()` before any decorator runs. `package.json#sideEffects`
+retains the barrel and validator registration entries only.
+
 ## Repository
 
 `Repository` is an abstract base class that implements the repository pattern. Extend it with the model class, implement the four abstract CRUD methods, and let `Repository` wrap calls with prefix/suffix handling.

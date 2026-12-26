@@ -1,7 +1,9 @@
-import "../../src/overrides";
+import { installDbDecorators } from "../../src/extensions";
 import { Model } from "@decaf-ts/decorator-validation";
 import { transient } from "../../src/model/decorators";
 import { SerializationError } from "../../src/repository/errors";
+
+installDbDecorators();
 
 describe("model/utils", () => {
   test("isTransient returns true when transient decorator applied", () => {
