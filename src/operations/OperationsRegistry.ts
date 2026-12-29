@@ -4,7 +4,6 @@ import { IRepository } from "../interfaces/IRepository";
 // import { Operations } from "./Operations";
 import { Hashing, Model } from "@decaf-ts/decorator-validation";
 import { Constructor, Decoration, Metadata } from "@decaf-ts/decoration";
-import { readOperation } from "../introspection";
 
 /**
  * @description Registry for database operation handlers
@@ -198,7 +197,7 @@ export class OperationsRegistry {
   ): Set<string> | undefined {
     if (!owner) return undefined;
     try {
-      const data = readOperation(owner, propKey, operation) as
+      const data = Metadata.readOperation(owner, propKey, operation) as
         | { handlers?: Record<string, Record<string, Record<string, unknown>>> }
         | undefined;
       const handlers = data?.handlers?.[name]?.[propKey];

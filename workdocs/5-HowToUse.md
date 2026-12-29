@@ -4,45 +4,55 @@ This guide provides examples of the main features of `@decaf-ts/db-decorators`.
 
 > `Model`, `@model`, `@required`, and validation decorators come from `@decaf-ts/decorator-validation`. `@id` and the persistence decorators come from `@decaf-ts/db-decorators`. Decorator examples require `experimentalDecorators`, `emitDecoratorMetadata`, and `import "reflect-metadata";`.
 
-## Runtime installation and introspection
+## Runtime behavior and metadata access
 
-Importing `@decaf-ts/db-decorators` no longer registers its library version or
-patches `Model`/`ModelBuilder`/`Validation` as a side effect. Use the
-idempotent facade or the free introspection helpers instead:
+Importing `@decaf-ts/db-decorators` has deliberate, declared side effects. The
+`overrides` modules install the persistence statics on the shared `Metadata`
+and `Model` namespaces, register the `ModelBuilder` helpers in the `Metadata`
+`MODEL_BUILDER` category, and `src/index.ts` registers the package version with
+`Metadata.registerLibrary(PACKAGE_NAME, VERSION)`. There is no explicit install
+or uninstall step:
 
 ```typescript
-import {
-  installDbDecorators,
-  uninstallDbDecorators,
-  pk,
-  pkProps,
-  isTransient,
-  segregate,
-  merge,
-  composedOf,
-  isGenerated,
-  shouldGenerate,
-  versionProp,
-  versionOf,
-  propSerializedBy,
-  isPropSerialized,
-  saveOperation,
-  readOperation,
-  registerSegregateClassifier,
-} from "@decaf-ts/db-decorators";
+import { Metadata } from "@decaf-ts/decoration";
+import { Model } from "@decaf-ts/decorator-validation";
+import { registerSegregateClassifier } from "@decaf-ts/db-decorators";
 
-installDbDecorators(); // installs Model/Metadata/ModelBuilder statics + registers version
-const primaryKey = pk(User);
+// Installed on import; no installDbDecorators() call is needed.
+const primaryKey = Model.pk(user);           // also Metadata.pk(user)
+const primaryKeyValue = Model.pk(user, true);
+const transient = Model.isTransient(User);   // also Metadata.isTransient(User)
+const segregated = Model.segregate(user);    // also user.segregate()
+const versionField = Model.versionProp(user);
+const version = Model.versionOf(user);
+const composed = Model.composed(User);       // also Metadata.composed(User, "slug")
+const generated = Model.shouldGenerate(user, "id", context);
+const raw = Metadata.readOperation(User, "updatedOn", ModelOperations.UPDATE);
+Metadata.saveOperation(User, "updatedOn", ModelOperations.UPDATE, metadata);
+const validationKey = Validation.updateKey(keyStr);
 
-uninstallDbDecorators();
+// Builder helpers are loaded from Metadata's MODEL_BUILDER category.
+const builder = ModelBuilder.builder().setName("Slugged");
+builder.string("name");
+builder.composedFromKeys("slug", ["name"]);
+builder.generated("id");
 ```
 
-Identity, model, validation, and operation decorator factories call
-`installDbDecorators()` automatically before writing metadata. Call
-`installDbDecorators()` at bootstrap when you need the legacy statics
-(`Model.pk`, `Model.versionProp`, `ModelBuilder.prototype.composed`, etc.) or
-`Metadata.libraries()` before any decorator runs. `package.json#sideEffects`
-retains the barrel and validator registration entries only.
+Restored static APIs include `Metadata.pk`, `Metadata.saveOperation`,
+`Metadata.readOperation`, `Metadata.isTransient`, the `Model.*` statics
+(`pk`, `pkProps`, `isTransient`, `composed`, `merge`, `generated`,
+`shouldGenerate`, `versionProp`, `versionOf`, `propSerializedBy`,
+`isPropSerialized`), `Model.prototype.isTransient`/`segregate`/`hasErrors`, and
+`Validation.updateKey`. Persistence models still enforce a single owner for
+`Model.merge` and a single-pass segregation classifier; extensions register
+additional buckets with `registerSegregateClassifier`.
+
+`package.json#sideEffects` truthfully lists the root barrel, override, and
+validation/validator modules that perform import-time registration. The earlier
+SAA-5410 explicit-install design (`installDbDecorators()` /
+`uninstallDbDecorators()`, `src/introspection.ts`, and `src/extensions.ts`) was
+rejected and reverted; use the `Metadata`/`Model` statics and
+`registerSegregateClassifier` directly.
 
 ## Repository
 

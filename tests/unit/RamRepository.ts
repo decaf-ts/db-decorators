@@ -1,12 +1,10 @@
-import { installDbDecorators } from "../../src/extensions";
+import "../../src/overrides";
 import { Repository } from "../../src/repository/Repository";
 import { NotFoundError } from "../../src/repository/errors";
 import { Model } from "@decaf-ts/decorator-validation";
 import { Context } from "../../src/repository/Context";
 import { RepositoryFlags } from "../../src";
 import { Constructor } from "@decaf-ts/decoration";
-
-installDbDecorators();
 
 export class RamRepository<M extends Model> extends Repository<
   M,

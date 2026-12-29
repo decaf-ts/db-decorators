@@ -30,8 +30,6 @@ import {
   Constructor,
 } from "@decaf-ts/decoration";
 import { DBKeys } from "../model/constants";
-import { readOperation } from "../introspection";
-import { installDbDecorators } from "../extensions";
 import type { ContextOfRepository } from "../repository/types";
 
 /**
@@ -674,12 +672,11 @@ export function operation<V = object>(
   dataToAdd?: V,
   groupsort: GroupSort = DefaultGroupSort
 ) {
-  installDbDecorators();
   return (target: any, propertyKey?: any) => {
     const name = target.constructor.name;
     const decorators = operation.reduce((accum: any[], op) => {
       const compoundKey = baseOp + op;
-      let data = readOperation(
+      let data = Metadata.readOperation(
         target.constructor,
         propertyKey as any,
         compoundKey
@@ -729,6 +726,24 @@ export function operation<V = object>(
   };
 }
 
+type StoredHandler = (
+  targets: BlockOperationDescriptor[],
+  kind: BlockOperationKind,
+  value: string
+) => boolean;
+
+function dedupeBlockTargets(
+  targets: BlockOperationDescriptor[]
+): BlockOperationDescriptor[] {
+  const seen = new Set<string>();
+  return targets.filter((target) => {
+    const signature = `${target?.kind}:${target?.value}`;
+    if (seen.has(signature)) return false;
+    seen.add(signature);
+    return true;
+  });
+}
+
 /**
  * @description
  * Creates a higher-order function that attaches a metadata entry containing a handler
@@ -768,29 +783,10 @@ export function operation<V = object>(
  *   ReturnedFn-->>Dev: Returns metadata response
  *
  */
-type StoredHandler = (
-  targets: BlockOperationDescriptor[],
-  kind: BlockOperationKind,
-  value: string
-) => boolean;
-
-function dedupeBlockTargets(
-  targets: BlockOperationDescriptor[]
-): BlockOperationDescriptor[] {
-  const seen = new Set<string>();
-  return targets.filter((target) => {
-    const signature = `${target?.kind}:${target?.value}`;
-    if (seen.has(signature)) return false;
-    seen.add(signature);
-    return true;
-  });
-}
-
 export function storeHandlerMetadata<P extends any[]>(
   key: string,
   handler: (...params: P) => boolean
 ) {
-  installDbDecorators();
   return (...params: Partial<P>) => {
     return function storeHandler(
       target: any,
@@ -853,6 +849,18 @@ export function storeHandlerMetadata<P extends any[]>(
   };
 }
 
+function matchesTarget(
+  target: BlockOperationDescriptor,
+  kind: BlockOperationKind,
+  value: string
+): boolean {
+  if (target.kind !== kind) return false;
+  if (target.kind === "bulk" && target.value === BulkOperationBlockTarget.ALL) {
+    return true;
+  }
+  return target.value === value;
+}
+
 /**
  * @description
  * Decorator factory that conditionally blocks specific CRUD operations
@@ -877,18 +885,6 @@ export function storeHandlerMetadata<P extends any[]>(
 
  * @category decorators
  */
-function matchesTarget(
-  target: BlockOperationDescriptor,
-  kind: BlockOperationKind,
-  value: string
-): boolean {
-  if (target.kind !== kind) return false;
-  if (target.kind === "bulk" && target.value === BulkOperationBlockTarget.ALL) {
-    return true;
-  }
-  return target.value === value;
-}
-
 export const BlockOperations = (operations: BlockOperationsInput) => {
   const targets = normalizeBlockOperationsInput(operations);
   return storeHandlerMetadata<
@@ -905,30 +901,6 @@ export const BlockOperations = (operations: BlockOperationsInput) => {
   )(targets);
 };
 
-/**
- * @description
- * Decorator factory that conditionally blocks specific CRUD operations
- * from being executed on a model or controller.
- *
- * @summary
- * The `BlockOperations` decorator integrates with the `executeIf` mechanism to
- * associate metadata that defines which CRUD operations should be restricted.
- * When applied, it registers a conditional handler that evaluates whether a given
- * operation is included in the list of blocked operations. This enables dynamic,
- * metadata-driven control over allowed operations in CRUD-based systems.
- *
- * @template CrudOperations - Enum or type representing valid CRUD operations.
- *
- * @param {function(any[]): boolean} handler - An array of CRUD operations that should be blocked.
- * The handler will later check if the requested operation is part of this list.
- *
- * Returns a decorator that stores metadata indicating which operations are blocked.
- * The metadata can be inspected or enforced later within the application's lifecycle.
- *
- * @function BlockOperationIf
-
- * @category decorators
- */
 type LegacyBlockOperationHandler = (
   operations: CrudOperations[],
   operation: CrudOperations
@@ -961,6 +933,30 @@ function invokeBlockOperationIfHandler(
   return (handler as BlockOperationIfHandler)(targets, kind, value);
 }
 
+/**
+ * @description
+ * Decorator factory that conditionally blocks specific CRUD operations
+ * from being executed on a model or controller.
+ *
+ * @summary
+ * The `BlockOperations` decorator integrates with the `executeIf` mechanism to
+ * associate metadata that defines which CRUD operations should be restricted.
+ * When applied, it registers a conditional handler that evaluates whether a given
+ * operation is included in the list of blocked operations. This enables dynamic,
+ * metadata-driven control over allowed operations in CRUD-based systems.
+ *
+ * @template CrudOperations - Enum or type representing valid CRUD operations.
+ *
+ * @param {function(any[]): boolean} handler - An array of CRUD operations that should be blocked.
+ * The handler will later check if the requested operation is part of this list.
+ *
+ * Returns a decorator that stores metadata indicating which operations are blocked.
+ * The metadata can be inspected or enforced later within the application's lifecycle.
+ *
+ * @function BlockOperationIf
+
+ * @category decorators
+ */
 export const BlockOperationIf = (
   handler: LegacyBlockOperationHandler | BlockOperationIfHandler
 ) =>

@@ -1,4 +1,4 @@
-import { installDbDecorators } from "../../src/extensions";
+import "../../src/overrides";
 import { Model, list } from "@decaf-ts/decorator-validation";
 import { Context } from "../../src/repository/Context";
 import {
@@ -14,8 +14,6 @@ import {
 } from "../../src/model/validation";
 import { Validation, ValidationKeys } from "@decaf-ts/decorator-validation";
 import { Metadata } from "@decaf-ts/decoration";
-
-installDbDecorators();
 
 class C<F extends RepositoryFlags = any> extends Context<F> {}
 
