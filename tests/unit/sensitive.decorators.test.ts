@@ -160,8 +160,6 @@ describe("@sensitive decorator", () => {
       })
     );
 
-    const meta = Metadata.get(SensitiveUser);
-
     const read = await repo.read("1");
     expect(read.name).toBe("alice");
     expect(read.password).toBeUndefined();
